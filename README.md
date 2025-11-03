@@ -29,7 +29,11 @@ This package provides two entry points:
 
 ```tsx
 // ✅ In client components (app/layout.tsx)
-import { GTMWithConsent, ConsentBanner, useConsent } from "@ourfires/nextjs-gtm";
+import {
+  GTMWithConsent,
+  ConsentBanner,
+  useConsent,
+} from "@ourfires/nextjs-gtm";
 
 // ✅ In server code (middleware.ts)
 import { isRegulatedRegion } from "@ourfires/nextjs-gtm/server";
@@ -287,7 +291,7 @@ Show the consent banner only to visitors from regions with privacy regulations (
 
 #### Setup (2 steps):
 
-**1. Create `middleware.ts` in your project root:**
+**1. Create `proxy.ts` (or `middleware.ts` for Next.js <=15) in your project root:**
 
 ```tsx
 // middleware.ts
@@ -353,6 +357,7 @@ export function middleware(request: NextRequestWithGeo) {
 ```
 
 **How it works:**
+
 - **Regulated regions** (EU, California, Brazil, etc.): Banner shows, GTM waits for consent
 - **Non-regulated regions**: No banner, GTM loads immediately
 
