@@ -26,11 +26,11 @@
     "dist"
   ],
   "scripts": {
-    "dev": "tsup --watch",
-    "build": "tsup && node scripts/use-client.mjs",
+    "dev": "tsup --config tsup.client.ts --watch",
+    "build": "tsup --config tsup.client.ts && tsup --config tsup.server.ts",
     "typecheck": "tsc --noEmit",
     "test": "esbuild test/*.test.ts --bundle --platform=node --format=esm --out-extension:.js=.mjs --outdir=build-test --log-level=error && node --test build-test/*.test.mjs",
-    "prepublishOnly": "npm run typecheck && npm run test && npm run build"
+    "prepublishOnly": "npm run typecheck && npm run build && npm run test"
   },
   "peerDependencies": {
     "next": ">=15.0.0",

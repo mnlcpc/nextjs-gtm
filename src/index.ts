@@ -1,5 +1,3 @@
-"use client";
-
 /**
  * @ourfires/nextjs-gtm
  *
@@ -9,7 +7,8 @@
  * required.
  *
  * Three entry points, and the split is load-bearing:
- *   .        this one — client components and the hook. Carries "use client".
+ *   .        this one — client components and the hook. Each module below
+ *            carries its own "use client"; the bundle gets one from tsup.
  *   /server  ConsentScript, resolveConsent, consentProxy.
  *   /core    the policy, the region lists, the pure resolver. No directive, no
  *            React, no `window` — this is what a shared `lib/consent.ts`
