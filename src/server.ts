@@ -1,16 +1,27 @@
 /**
  * @ourfires/nextjs-gtm/server
  *
- * Server-side utilities for Next.js middleware/proxy
- * Safe to import in server contexts without "use client" errors
+ * Server-only: the head script, the request-time resolver, and the proxy.
+ * Safe to import from Server Components, `proxy.ts` and `middleware.ts`.
  */
 
+export { ConsentScript, type ConsentScriptProps } from "./server/consent-script";
+export { resolveConsent } from "./server/resolve";
+export { consentProxy, type ConsentProxyOptions } from "./server/proxy";
 export {
-  isRegulatedRegion,
-  checkGeoConsent,
-  REGULATED_COUNTRIES,
-  REGULATED_REGIONS,
-  ALL_REGULATED_COUNTRIES,
-} from "./geo-utils";
+  readRequestRegion,
+  readRequestGPC,
+  REGION_HEADER,
+  GPC_HEADER,
+} from "./server/geo";
 
-export type { ConsentState } from "./types";
+export { defineConsentPolicy, type ConsentPolicyInput } from "./core/policy";
+export { decide, policyDefaultGrants } from "./core/decide";
+export { buildConsentScript } from "./core/script";
+export type {
+  ConsentCategory,
+  ConsentDecision,
+  ConsentGrants,
+  ConsentPolicy,
+  ConsentRecord,
+} from "./core/types";

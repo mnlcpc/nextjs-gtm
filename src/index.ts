@@ -1,38 +1,36 @@
 "use client";
+
 /**
  * @ourfires/nextjs-gtm
  *
- * GDPR-compliant Google Tag Manager integration for Next.js 16+
- * with consent management and Google Consent Mode v2 support.
+ * Google Tag Manager for Next.js with real Google Consent Mode v2:
+ * region-scoped defaults, a consent decision resolved on the server before
+ * paint, and grants that are derived rather than stored where consent is not
+ * required.
+ *
+ * Three entry points, and the split is load-bearing:
+ *   .        this one — client components and the hook. Carries "use client".
+ *   /server  ConsentScript, resolveConsent, consentProxy.
+ *   /core    the policy, the region lists, the pure resolver. No directive, no
+ *            React, no `window` — this is what a shared `lib/consent.ts`
+ *            imports, so building a policy never drags the client tree into a
+ *            Server Component's module graph.
  */
 
-// Core components
-export { ConsentManager } from "./consent-manager";
-export { GDPRGoogleTagManager } from "./gdpr-google-tag-manager";
-export { ConsentBanner } from "./consent-banner";
-export { GTMWithConsent } from "./gtm-with-consent";
+export { ConsentProvider, type ConsentProviderProps } from "./client/provider";
+export { useConsent } from "./client/use-consent";
+export { ConsentGate, type ConsentGateProps } from "./client/gate";
+export { type ConsentContextValue } from "./client/context";
+export { ConsentBanner, type ConsentBannerProps } from "./banner/consent-banner";
+export type { BannerConfig, Translations, ThemeColors } from "./banner/types";
 
-// Hooks
-export { useConsent } from "./use-consent";
-
-// Utilities
-export {
-  checkGeoConsent,
-  isRegulatedRegion,
-  REGULATED_COUNTRIES,
-  REGULATED_REGIONS,
-  ALL_REGULATED_COUNTRIES,
-} from "./geo-utils";
-
-// Types
+export { defineConsentPolicy, type ConsentPolicyInput } from "./core/policy";
 export type {
-  ConsentState,
-  ConsentConfig,
-  Translations,
-  GTMConsentParams,
-  ConsentBannerProps,
-  ConsentEventHandler,
-  UseConsentReturn,
-  ConsentManager as ConsentManagerType,
-} from "./types";
-export type { GTMWithConsentProps } from "./gtm-with-consent";
+  ConsentCategory,
+  ConsentGrants,
+  ConsentDecision,
+  ConsentPolicy,
+  ConsentRecord,
+  ConsentSource,
+  ConsentStatus,
+} from "./core/types";

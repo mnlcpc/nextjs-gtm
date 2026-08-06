@@ -1,23 +1,26 @@
 import { defineConfig } from "tsup";
 
-export default defineConfig({
-  entry: {
-    "gdpr-google-tag-manager": "src/gdpr-google-tag-manager.tsx",
-    "consent-banner": "src/consent-banner.tsx",
-    "use-consent": "src/use-consent.ts",
-    "consent-manager": "src/consent-manager.ts",
-    types: "src/types.ts",
-  },
-  format: ["esm"],
+const shared = {
+  format: ["cjs", "esm"] as const,
   dts: true,
-  // clean: true,
-  external: [
-    "react",
-    "react-dom",
-    "next",
-    "@next/third-parties",
-    "@next/third-parties/google",
-  ],
   sourcemap: true,
-  // treeshake: true,
-});
+  treeshake: true,
+  external: ["react", "react-dom", "next", "next/headers", "next/server"],
+};
+
+export default defineConfig([
+  {
+    ...shared,
+    entry: { index: "src/index.ts" },
+    clean: true,
+    // Splitting stays off so the "use client" directive that scripts/use-client.mjs
+    // adds after the build cannot end up on the wrong side of a shared chunk.
+    splitting: false,
+  },
+  {
+    ...shared,
+    entry: { server: "src/server.ts", core: "src/core/index.ts" },
+    clean: false,
+    splitting: true,
+  },
+]);
