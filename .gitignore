@@ -36,3 +36,4 @@ coverage/
 # Misc
 .turbo
 .claude
+build-test/

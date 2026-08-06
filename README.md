@@ -1,465 +1,222 @@
-# GDPR-Compliant Google Tag Manager for Next.js
+# @ourfires/nextjs-gtm
 
-A lightweight, production-ready module for user consent compliant Google Tag Manager integration in Next.js applications. Works seamlessly with Vercel's `@next/third-parties` GTM plugin.
+Google Tag Manager for Next.js with **real** Google Consent Mode v2.
 
-## Features
+Region-scoped consent defaults resolved by Google from the visitor's IP, a consent decision resolved on your server before paint, and grants that are *derived* — never a stored consent nobody gave.
 
-- ✅ GDPR-compliant consent management
-- ✅ Google Consent Mode v2 support
-- ✅ Geo-aware consent (show banner only in regulated regions)
-- ✅ Integrates with Vercel's official GTM plugin
-- ✅ Fully customizable UI (colors, text, themes)
-- ✅ Light and dark theme support
-- ✅ TypeScript support
-- ✅ No external dependencies (except React/Next.js and @next/third-parties)
-- ✅ ~3KB gzipped
+- Next.js 16 / React 19, App Router
+- No runtime dependencies. ~5.6 KB gzipped for the client entry, 0.35 KB for core
+- One inline script, no ordering race, no post-hydration branch
+- Ships with an EEA/UK list that is actually complete, and a US posture that does not deny 40% of your traffic for no reason
 
-## Installation
+---
+
+## Install
 
 ```bash
-npm install @ourfires/nextjs-gtm @next/third-parties
+npm install @ourfires/nextjs-gtm
 ```
 
-## Package Exports
+## Setup
 
-This package provides two entry points:
+### 1. Define the policy
 
-- **`@ourfires/nextjs-gtm`** - Main entry for client components (React components, hooks)
-- **`@ourfires/nextjs-gtm/server`** - Server-side utilities for middleware/proxy (geo utilities)
-
-```tsx
-// ✅ In client components (app/layout.tsx)
-import {
-  GTMWithConsent,
-  ConsentBanner,
-  useConsent,
-} from "@ourfires/nextjs-gtm";
-
-// ✅ In server code (middleware.ts)
-import { isRegulatedRegion } from "@ourfires/nextjs-gtm/server";
-```
-
-## Quick Start
-
-### 1. Create a consent manager instance
-
-```tsx
+```ts
 // lib/consent.ts
-"use client";
+import { defineConsentPolicy } from "@ourfires/nextjs-gtm/core";
 
-import { ConsentManager } from "@ourfires/nextjs-gtm";
-
-export const consentManager = new ConsentManager();
+// Everything is optional — this is the shipped default posture.
+export const policy = defineConsentPolicy();
 ```
 
-> **Note:** The `"use client"` directive is required because `ConsentManager` uses browser APIs (cookies, window). This file can safely live in `lib/` - the directive just ensures it runs on the client.
+Import from `/core`, not the root: `/core` has no `"use client"` and no React, so a Server Component reading the policy does not drag the client tree into its module graph.
 
-### 2. Add to your root layout (recommended)
-
-Use the `GTMWithConsent` component for the simplest setup:
+### 2. Render it
 
 ```tsx
 // app/layout.tsx
-import { GTMWithConsent } from "@ourfires/nextjs-gtm";
-import { consentManager } from "@/lib/consent";
+import { Suspense } from "react";
+import { ConsentScript, resolveConsent } from "@ourfires/nextjs-gtm/server";
+import { ConsentProvider, ConsentBanner } from "@ourfires/nextjs-gtm";
+import { policy } from "@/lib/consent";
 
-export default function RootLayout({
-  children,
-}: {
-  children: React.ReactNode;
-}) {
+export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en">
+      <head>
+        {/* First thing in <head>. Reads no request data, so it stays static. */}
+        <ConsentScript gtmId="GTM-XXXXXX" policy={policy} />
+      </head>
       <body>
         {children}
-        <GTMWithConsent
-          gtmId="GTM-XXXXXX"
-          consentManager={consentManager}
-          config={{
-            privacyPolicyUrl: "/privacy-policy",
-            position: "bottom",
-            theme: "light",
-          }}
-        />
+        <Suspense fallback={null}>
+          <ConsentUI />
+        </Suspense>
       </body>
     </html>
   );
 }
-```
 
-**Alternative:** If you need more control, use the individual components:
-
-```tsx
-// app/layout.tsx
-import { ConsentBanner, GDPRGoogleTagManager } from "@ourfires/nextjs-gtm";
-import { consentManager } from "@/lib/consent";
-
-export default function RootLayout({ children }) {
+async function ConsentUI() {
+  const decision = await resolveConsent(policy);
   return (
-    <html lang="en">
-      <body>
-        {children}
-        <GDPRGoogleTagManager
-          gtmId="GTM-XXXXXX"
-          consentManager={consentManager}
-        />
-        <ConsentBanner
-          consentManager={consentManager}
-          config={{
-            privacyPolicyUrl: "/privacy-policy",
-            position: "bottom",
-            theme: "light",
-          }}
-        />
-      </body>
-    </html>
+    <ConsentProvider policy={policy} decision={decision}>
+      <ConsentBanner config={{ privacyPolicyUrl: "/privacy", theme: "dark" }} />
+    </ConsentProvider>
   );
 }
 ```
 
-### 3. Track events (optional)
+`resolveConsent()` reads `cookies()` and `headers()`, which makes its component render dynamically. Keeping it behind its own `<Suspense>` is what lets the rest of the route still prerender.
+
+### 3. Request interception — optional
+
+On **Vercel and Cloudflare you do not need this**: `resolveConsent()` reads their geo headers directly. Add it anywhere else, or to resolve the region your own way.
+
+```ts
+// proxy.ts  (Next.js 16 — use middleware.ts on 15, or if you need the edge runtime)
+import { consentProxy } from "@ourfires/nextjs-gtm/server";
+
+export const proxy = consentProxy();
+export const config = { matcher: ["/((?!api|_next/static|_next/image|favicon.ico).*)"] };
+```
+
+---
+
+## Reading consent in your app
 
 ```tsx
 "use client";
+import { useConsent, ConsentGate } from "@ourfires/nextjs-gtm";
 
-import { useConsent } from "@ourfires/nextjs-gtm";
-import { consentManager } from "@/lib/consent";
-
-export function MyComponent() {
-  const { hasAnalyticsConsent, consent } = useConsent(consentManager);
-
-  const trackEvent = () => {
-    if (hasAnalyticsConsent) {
-      window.dataLayer = window.dataLayer || [];
-      window.dataLayer.push({
-        event: "button_click",
-        button_name: "cta",
-      });
-    }
-  };
-
-  return <button onClick={trackEvent}>Click me</button>;
-}
-```
-
-## Configuration
-
-### ConsentBanner Props
-
-```tsx
-interface ConsentConfig {
-  cookieName?: string; // Default: 'user_consent'
-  cookieExpiry?: number; // Default: 365 days
-  privacyPolicyUrl?: string;
-  showPreferencesDefault?: boolean;
-  position?: "top" | "bottom"; // Default: 'bottom'
-  theme?: "light" | "dark"; // Default: 'light'
-  translations?: Partial<Translations>;
-  colors?: {
-    light?: ThemeColors;
-    dark?: ThemeColors;
-  };
-}
-
-interface ThemeColors {
-  background?: string; // Banner background color
-  text?: string; // Text color
-  border?: string; // Border color
-  accent?: string; // Primary buttons and links
-  secondaryButton?: string; // Secondary button background
-  secondaryButtonText?: string; // Secondary button text
-  toggleBoxBackground?: string; // Preference toggle boxes
-  toggleSwitchBackground?: string; // Toggle switches (unchecked)
-}
-```
-
-### Custom Colors
-
-Customize the banner appearance for both light and dark themes. All color properties are optional and will fall back to the default theme colors.
-
-```tsx
-<ConsentBanner
-  consentManager={consentManager}
-  config={{
-    theme: "dark",
-    colors: {
-      dark: {
-        background: "#1a1a1a",
-        accent: "#3b82f6",
-        secondaryButton: "#2a2a2a",
-      },
-      light: {
-        background: "#ffffff",
-        accent: "#2563eb",
-      },
-    },
-  }}
-/>
-```
-
-**Default Colors:**
-
-- **Light theme**: White background (`#ffffff`), blue accent (`#2563eb`)
-- **Dark theme**: Neutral dark gray background (`#1a1a1a`), blue accent (`#2563eb`)
-
-### Custom Translations
-
-```tsx
-<ConsentBanner
-  consentManager={consentManager}
-  config={{
-    translations: {
-      title: "Impostazioni Cookie",
-      description: "Utilizziamo i cookie per migliorare la tua esperienza...",
-      acceptAll: "Accetta Tutti",
-      rejectAll: "Rifiuta Tutti",
-      necessaryLabel: "Necessari",
-      analyticsLabel: "Analitiche",
-      marketingLabel: "Marketing",
-      preferencesLabel: "Preferenze",
-      // ... more translations
-    },
-  }}
-/>
-```
-
-### Italian Example
-
-```tsx
-const italianConfig = {
-  privacyPolicyUrl: "/privacy",
-  translations: {
-    title: "Impostazioni Cookie",
-    description:
-      "Utilizziamo i cookie per migliorare la tua esperienza di navigazione e analizzare il nostro traffico.",
-    acceptAll: "Accetta Tutti",
-    rejectAll: "Rifiuta Tutti",
-    customize: "Personalizza",
-    savePreferences: "Salva Preferenze",
-    necessaryLabel: "Necessari",
-    necessaryDescription: "Cookie essenziali per il funzionamento del sito.",
-    analyticsLabel: "Analitiche",
-    analyticsDescription:
-      "Ci aiutano a capire come i visitatori interagiscono con il sito.",
-    marketingLabel: "Marketing",
-    marketingDescription: "Utilizzati per fornire pubblicità personalizzate.",
-    preferencesLabel: "Preferenze",
-    preferencesDescription: "Ricordano le tue preferenze e impostazioni.",
-  },
-};
-```
-
-## API Reference
-
-### ConsentManager
-
-```tsx
-const manager = new ConsentManager({ cookieName?, cookieExpiry? })
-
-// Methods
-manager.getConsent(): ConsentState | null
-manager.setConsent(consent: ConsentState): void
-manager.hasConsent(): boolean
-manager.hasAnalyticsConsent(): boolean
-manager.hasMarketingConsent(): boolean
-manager.acceptAll(): void
-manager.rejectAll(): void
-manager.subscribe(callback): () => void
-manager.updateGoogleConsentMode(consent): void
-```
-
-### useConsent Hook
-
-```tsx
-const {
-  consent,
-  hasConsent,
-  hasAnalyticsConsent,
-  hasMarketingConsent,
-  hasPreferencesConsent,
-  acceptAll,
-  rejectAll,
-  updateConsent,
-} = useConsent(consentManager);
-```
-
-## Advanced Usage
-
-### Geo-Aware Consent (Only Show Banner in Regulated Regions)
-
-Show the consent banner only to visitors from regions with privacy regulations (GDPR, CCPA, LGPD, PIPEDA, POPIA). For users outside regulated regions, GTM loads immediately without requiring consent. Requires Vercel or CloudFlare deployment.
-
-#### Setup (2 steps):
-
-**1. Create `proxy.ts` (or `middleware.ts` for Next.js <=15) in your project root:**
-
-```tsx
-// middleware.ts
-import { NextResponse } from "next/server";
-import type { NextRequest } from "next/server";
-import { isRegulatedRegion } from "@ourfires/nextjs-gtm/server";
-
-// Extend NextRequest to include Vercel's geo property
-interface NextRequestWithGeo extends NextRequest {
-  geo?: {
-    country?: string;
-    region?: string;
-  };
-}
-
-export function middleware(request: NextRequestWithGeo) {
-  const needsConsent = isRegulatedRegion(
-    request.geo?.country,
-    request.geo?.region
-  );
-
-  const response = NextResponse.next();
-  response.cookies.set("geo-needs-consent", needsConsent ? "1" : "0", {
-    path: "/", // Cookie available on all pages
-    maxAge: 86400, // Cache for 24 hours (avoid geo check on every request)
-    sameSite: "lax", // Security: prevent CSRF attacks
-  });
-
-  return response;
-}
-```
-
-> **Important:** Use `@ourfires/nextjs-gtm/server` import for middleware/server-side code. The main `@ourfires/nextjs-gtm` import is for client components only.
-
-**2. Enable `geoAware` prop in your layout:**
-
-**Option A: Using `GTMWithConsent` (recommended):**
-
-```tsx
-// app/layout.tsx
-<GTMWithConsent
-  gtmId="GTM-XXXXXX"
-  consentManager={consentManager}
-  config={{ privacyPolicyUrl: "/privacy" }}
-  geoAware={true}
-/>
-```
-
-**Option B: Using separate components:**
-
-```tsx
-// app/layout.tsx
-<GDPRGoogleTagManager
-  gtmId="GTM-XXXXXX"
-  consentManager={consentManager}
-  // waitForConsent will be determined by geo-location automatically
-/>
-<ConsentBanner
-  consentManager={consentManager}
-  config={{ privacyPolicyUrl: "/privacy" }}
-  geoAware={true}
-/>
-```
-
-**How it works:**
-
-- **Regulated regions** (EU, California, Brazil, etc.): Banner shows, GTM waits for consent
-- **Non-regulated regions**: No banner, GTM loads immediately
-
-**Covered regulations:**
-
-- ✅ **GDPR** - EU/EEA + UK (28 countries)
-- ✅ **CCPA/CPRA** - California, USA
-- ✅ **LGPD** - Brazil
-- ✅ **PIPEDA** - Canada
-- ✅ **POPIA** - South Africa
-
-**Platforms:** Vercel, CloudFlare Pages, or any platform providing `request.geo` headers.
-
-### Programmatic Consent Control
-
-```tsx
-"use client";
-
-import { consentManager } from "@/lib/consent";
-
-export function SettingsPage() {
-  const openConsentSettings = () => {
-    // Reset consent to show banner again
-    if (typeof document !== "undefined") {
-      document.cookie =
-        "user_consent=; expires=Thu, 01 Jan 1970 00:00:00 UTC; path=/;";
-      window.location.reload();
-    }
-  };
+function Example() {
+  const { grants, source, status, promptRequired, reopen } = useConsent();
 
   return (
-    <button onClick={openConsentSettings}>Manage Cookie Preferences</button>
+    <>
+      <ConsentGate category="marketing" whenUnset="hide">
+        <MetaPixel />
+      </ConsentGate>
+      <button onClick={reopen}>Cookie settings</button>
+    </>
   );
 }
 ```
 
-### Custom Consent Logic
+`source` is the part worth reading before you treat `grants` as a decision:
 
-```tsx
-consentManager.setConsent({
-  necessary: true,
-  analytics: true,
-  marketing: false,
-  preferences: true,
-  timestamp: Date.now(),
+| `source` | means |
+|---|---|
+| `user` | a human chose, on this site |
+| `policy-default` | the site decided for them, because their region does not require asking |
+| `gpc` | their browser sent Global Privacy Control |
+
+All three can produce `marketing: true`. They are not the same thing, and only the first is consent.
+
+`ConsentGate` has no default for `whenUnset` on purpose. Reading an undecided state as `false` is the exact failure this package was rewritten to fix.
+
+---
+
+## What actually gates your tags
+
+Two independent authorities, ANDed, so a wrong answer from either one fails safe:
+
+1. **Google's geo.** `<ConsentScript>` emits region-scoped `gtag('consent','default')` commands. Google resolves the visitor's region from their IP, with no input from you. This is what gates tags inside the container.
+2. **Your geo.** `resolveConsent()` reads the CDN's headers. This decides whether the banner appears and what `useConsent()` reports.
+
+Mis-locate an Italian visitor as American and the banner is skipped — but Google still matches them by IP and `ad_storage` stays denied. Mis-locate an American as Italian and they get a banner they did not need. Both directions are survivable; a single authority is not.
+
+### The part that is not in this package
+
+A consent type that gtm.js never had set **reads as granted**, not denied — `isConsentGranted` returns true when a type is `'granted'` *or not set at all*. So every tag in your container that must respect a category needs **"Require additional consent for tag to fire"** ticked in the GTM UI. Nothing in this package can set that, test it, or version it, and a React-side gate is not a substitute.
+
+Container-scoped defaults set in the GTM UI also take precedence over the on-page defaults this package emits, for `ad_storage`, `analytics_storage`, `ad_user_data` and `ad_personalization`. If your defaults look ignored, check there first.
+
+---
+
+## Regions
+
+The shipped defaults, all overridable:
+
+| list | what it is | default |
+|---|---|---|
+| `denyIn` | everything denied, region-scoped | EEA + UK (31) + EU territories with their own ISO code (7) + Crown Dependencies and Gibraltar (4) + KR, TH, TR, CA-QC |
+| `denyAdsIn` | ads denied, analytics granted | CH, BR, SA |
+| `promptIn` | show the banner | `denyIn` ∪ `denyAdsIn` |
+| `honorGPC` | categories a GPC signal switches off | `["marketing"]` |
+| `otherwise` | everyone else | all granted |
+
+```ts
+import { defineConsentPolicy } from "@ourfires/nextjs-gtm/core";
+import { DEFAULT_DENY_IN, US_HEALTH_OPT_IN } from "@ourfires/nextjs-gtm/core";
+
+export const policy = defineConsentPolicy({
+  denyIn: [...DEFAULT_DENY_IN, ...US_HEALTH_OPT_IN], // health/wellness sites
+  otherwise: { marketing: false },                    // cautious elsewhere
 });
 ```
 
-### Listen to Consent Changes
+Some deliberate choices, because the opposite is common and wrong:
 
-```tsx
-useEffect(() => {
-  const unsubscribe = consentManager.subscribe((consent) => {
-    console.log("Consent updated:", consent);
-    // Update your analytics, ads, etc.
-  });
+- **US states are not denied by default.** They are opt-out regimes — a banner is not the statutory ask. Denying there would cost roughly 40% of US traffic for no legal benefit. What they require is honouring GPC, which `honorGPC` does. The live enforcement risk is *ignoring the signal*, not the missing banner.
+- **GPC denies marketing, not analytics.** These are sale/sharing statutes. Denying first-party measurement on a GPC signal is a common over-correction nobody asked for.
+- **Federal Canada is not denied; Quebec is.** PIPEDA accepts implied consent for non-sensitive data. Law 25 s.8.1 requires profiling technology to be off by default. So the entry is `CA-QC`, not `CA`.
+- **Switzerland and Brazil are split, not flattened.** Both regulators accept an interest-balancing basis for audience measurement and require opt-in for personalised advertising.
+- **`"EU"`, `"EEA"` and `"UK"` are not region codes.** gtm.js compares against exactly two strings, the country and the subdivision. Groups match nothing. Use `"GB"`.
 
-  return unsubscribe;
-}, []);
-```
+`src/core/regions.ts` carries the reasoning and flags what is contested. Read it before editing it — several entries are deliberate omissions, not oversights.
 
-## Google Consent Mode v2
+---
 
-The module automatically handles Google Consent Mode v2, updating these parameters:
+## Advanced mode, and what it costs
 
-- `ad_storage`
-- `ad_user_data`
-- `ad_personalization`
-- `analytics_storage`
-- `functionality_storage`
-- `personalization_storage`
-- `security_storage` (always granted)
+This package implements Google's **advanced** consent mode: the container loads on every page, and tags run in cookieless mode until consent arrives.
 
-## Privacy Law Compliance
+That is a decision with a real edge. In advanced mode gtm.js loads and GA4 pings leave an EEA browser before the visitor touches the banner. The EDPB's Art. 5(3) technical-scope guidance and the ICO's reading of PECR reg. 6 both bring that in scope, and Google explicitly leaves the assessment to you. Basic mode — not loading the container until consent — avoids it and forfeits GA4 behavioural modelling entirely, dropping Ads conversion modelling to the general model. Note also that Ads conversion modelling needs roughly 700 ad clicks per 7 days per country and domain before it does anything at all; below that, advanced mode buys you the exposure and none of the recovery.
 
-This library is designed to be compliant with major international privacy regulations:
+Other limits worth stating plainly:
 
-### ✅ GDPR (EU General Data Protection Regulation)
+- Revoking consent cannot unload gtm.js, cannot delete cookies already written, and cannot un-fire tags that already ran. The first pageview is already gone.
+- The consent cookie is readable by JavaScript, because the head script reads it in the browser to replay the choice before the container loads — which is what keeps that script free of request data, and therefore static and cacheable. Anything already running on the page could forge it. What forging it achieves is making the visitor's own browser assert a consent they did not give; it grants access to nothing.
+- No TC string. Programmatic display and ad exchanges expecting IAB TCF signalling need a certified CMP; this is not one.
+- The `<noscript>` container iframe is deliberately not rendered. It carries no consent signalling of any kind.
 
-- **Opt-in by default**: All toggles start unchecked except necessary cookies
-- **Granular consent control**: 4 distinct categories (necessary, analytics, marketing, preferences)
-- **Clear reject option**: "Reject All" button prominently available
-- **Consent-gated loading**: GTM only loads after analytics consent is granted
-- **Google Consent Mode v2**: Implements "denied" defaults before user interaction
-- **Consent timestamp**: All consent events are timestamped
-- **Reasonable expiry**: 365-day cookie expiry (configurable)
+---
 
-### ✅ CCPA/CPRA (California Consumer Privacy Act)
+## Migrating from v1
 
-- **Opt-out mechanism**: "Reject All" provides clear opt-out
-- **Clear disclosure**: Cookie usage is disclosed in the banner
-- **Granular control**: Users can control specific data categories
+Every export changed. There is no compatibility layer.
 
-### ✅ Other Supported Regulations
+| v1 | v2 |
+|---|---|
+| `new ConsentManager()` | `defineConsentPolicy()` from `/core` |
+| `<GDPRGoogleTagManager>`, `<GTMWithConsent>` | `<ConsentScript>` in `<head>` + `<ConsentProvider>` |
+| `useConsent(consentManager)` | `useConsent()` — reads context, throws outside the provider |
+| `consent.analytics`, `hasAnalyticsConsent()` | `grants.analytics` |
+| `checkGeoConsent()`, the `geo-needs-consent` cookie | gone — geo is a request header now |
+| `geoAware`, `waitForConsent` props | gone — one decision is resolved upstream |
+| `{event:'consent_default'}` dataLayer pushes | real `['consent','default',{…}]` commands |
 
-- **ePrivacy Directive (Cookie Law)** - EU
-- **UK GDPR** - United Kingdom
-- **LGPD** - Brazil
-- **PIPEDA** - Canada
-- **POPIA** - South Africa
+**Your visitors are not re-prompted.** The v1 `user_consent` cookie is read and honoured verbatim, including a stored reject-all, for as long as `policy.version` stays at 1. Bump the version to invalidate every stored record and ask again.
 
-The library follows privacy-by-design principles with opt-in consent, granular controls, and proper Google Consent Mode integration to help you comply with global privacy laws.
+If your GTM container has triggers or variables built on the `consent_default` / `consent_update` custom events, delete them. They never drove Consent Mode — that is the bug this version fixes — but they will stop arriving.
+
+Two things v1 got wrong that are worth knowing about, because they may have been masking each other:
+
+- The documented middleware used `request.geo`, removed in Next 15. On Next 15/16 it was always `undefined`, so `isRegulatedRegion()` hit its fail-safe and returned `true` for everyone. Geo-aware mode treated the whole world as regulated.
+- Outside a regulated region, nothing ever raised consent above the denied default, so anything gated on marketing never fired — in the US or anywhere else.
+
+The first bug hid the second. Fixing only the middleware would have exposed it.
+
+---
+
+## Entry points
+
+| import | contains | environment |
+|---|---|---|
+| `@ourfires/nextjs-gtm` | `ConsentProvider`, `useConsent`, `ConsentGate`, `ConsentBanner` | client (`"use client"`) |
+| `@ourfires/nextjs-gtm/server` | `ConsentScript`, `resolveConsent`, `consentProxy` | server |
+| `@ourfires/nextjs-gtm/core` | `defineConsentPolicy`, `decide`, region lists, types | anywhere |
 
 ## License
 
