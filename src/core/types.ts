@@ -13,8 +13,14 @@ export type ConsentGrants = Record<ConsentCategory, boolean>;
 export type ConsentMethod = "accept-all" | "reject-all" | "custom";
 
 /**
- * What we persist. Written server-side into an httpOnly cookie, so the browser
- * cannot forge it and a stale client cannot disagree with the server render.
+ * What we persist, in a first-party cookie.
+ *
+ * Written from the browser, and readable there — deliberately, because the head
+ * script reads it to replay the choice before the container loads, which is
+ * what keeps that script free of request data and therefore static. It follows
+ * that the cookie is forgeable by anything already running on the page; see
+ * `writeRecord()` for why that trade is acceptable. Treat a record as a claim
+ * about what the visitor chose, not as a credential.
  */
 export interface ConsentRecord {
   /** Policy version this record was captured under. Mismatch re-prompts. */
