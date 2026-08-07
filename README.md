@@ -81,6 +81,28 @@ export const proxy = consentProxy();
 export const config = { matcher: ["/((?!api|_next/static|_next/image|favicon.ico).*)"] };
 ```
 
+### 4. Tick the consent checks in your GTM container — required
+
+Not optional, and not something this package can do for you. Until you do it,
+everything above is wired up correctly and **your tags still fire regardless of
+consent**.
+
+For every tag in the container that must respect a category, open it in the GTM
+UI and set **Advanced Settings → Consent Settings → "Require additional
+consent for tag to fire"**, listing the consent types it needs:
+
+| category | consent types to require |
+|---|---|
+| marketing | `ad_storage`, `ad_user_data`, `ad_personalization` |
+| analytics | `analytics_storage` |
+| preferences | `functionality_storage`, `personalization_storage` |
+
+The reason it is mandatory: a consent type gtm.js never had set **reads as
+granted**, not denied. `isConsentGranted` returns true when a type is
+`'granted'` *or not set at all*. A tag with no consent check has nothing to
+block it, whatever this package emits — and the React-side `ConsentGate` only
+covers what is outside the container.
+
 ---
 
 ## Reading consent in your app
@@ -126,9 +148,9 @@ Two independent authorities, ANDed, so a wrong answer from either one fails safe
 
 Mis-locate an Italian visitor as American and the banner is skipped — but Google still matches them by IP and `ad_storage` stays denied. Mis-locate an American as Italian and they get a banner they did not need. Both directions are survivable; a single authority is not.
 
-### The part that is not in this package
+### The third authority, which lives in the GTM UI
 
-A consent type that gtm.js never had set **reads as granted**, not denied — `isConsentGranted` returns true when a type is `'granted'` *or not set at all*. So every tag in your container that must respect a category needs **"Require additional consent for tag to fire"** ticked in the GTM UI. Nothing in this package can set that, test it, or version it, and a React-side gate is not a substitute.
+Neither of the above can enforce anything on its own. Enforcement is per-tag, in the container — see [step 4](#4-tick-the-consent-checks-in-your-gtm-container--required). Nothing here can set those checks, test them, or version them.
 
 Container-scoped defaults set in the GTM UI also take precedence over the on-page defaults this package emits, for `ad_storage`, `analytics_storage`, `ad_user_data` and `ad_personalization`. If your defaults look ignored, check there first.
 
