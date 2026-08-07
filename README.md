@@ -299,7 +299,7 @@ export const policy = defineConsentPolicy({
 
 Some deliberate choices, because the opposite is common and wrong:
 
-- **US states are not denied by default.** They are opt-out regimes — a banner is not the statutory ask. Denying there would cost roughly 40% of US traffic for no legal benefit. What they require is honouring GPC, which `honorGPC` does. The live enforcement risk is *ignoring the signal*, not the missing banner.
+- **US states are not denied by default.** They are opt-out regimes — a banner is not the statutory ask, and denying there would suppress measurement across a large share of US traffic for no legal benefit. What they require is honouring GPC, which `honorGPC` does. The live enforcement risk is *ignoring the signal*, not the missing banner.
 - **GPC denies marketing, not analytics.** These are sale/sharing statutes. Denying first-party measurement on a GPC signal is a common over-correction nobody asked for.
 - **Federal Canada is not denied; Quebec is.** PIPEDA accepts implied consent for non-sensitive data. Law 25 s.8.1 requires profiling technology to be off by default. So the entry is `CA-QC`, not `CA`.
 - **Switzerland and Brazil are split, not flattened.** Both regulators accept an interest-balancing basis for audience measurement and require opt-in for personalised advertising.

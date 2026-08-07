@@ -101,9 +101,9 @@ export const ADS_OPT_IN_ONLY = ["CH", "BR", "SA"] as const;
  * US states where a Global Privacy Control signal is legally binding.
  *
  * These are opt-out regimes. They do NOT belong in a deny-by-default list — a
- * banner is not the statutory ask, and denying here would cost roughly 40% of
- * US traffic for no legal benefit. What they require is honouring GPC at
- * runtime, which `honorGPC` does.
+ * banner is not the statutory ask, and denying here would suppress measurement
+ * across a large share of US traffic for no legal benefit. What they require is
+ * honouring GPC at runtime, which `honorGPC` does.
  *
  * The live enforcement risk is silently ignoring the signal: CA, CO and CT have
  * run coordinated sweeps. California additionally expects visible confirmation

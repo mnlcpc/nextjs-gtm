@@ -74,7 +74,7 @@ test("GPC denies marketing but not analytics, and only where there is no record"
   assert.equal(withRecord.source, "user");
 });
 
-test("opt-out US states are not denied by default — that would cost ~40% of US traffic", () => {
+test("opt-out US states are not denied by default — no banner is the statutory ask there", () => {
   const d = decide(null, { regionCode: "US-CA", gpc: false }, policy);
   assert.equal(d.grants.marketing, true);
   assert.equal(d.promptRequired, false, "no banner is the statutory ask there");
