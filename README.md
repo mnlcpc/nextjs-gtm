@@ -5,9 +5,9 @@ Google Tag Manager for Next.js with **real** Google Consent Mode v2.
 Region-scoped consent defaults resolved by Google from the visitor's IP, a consent decision resolved on your server before paint, and grants that are *derived* — never a stored consent nobody gave.
 
 - Next.js 16 / React 19, App Router
-- No runtime dependencies. ~5.6 KB gzipped for the client entry, 0.35 KB for core
+- No runtime dependencies. ~6 KB gzipped for the client entry, under 0.4 KB for core
 - One inline script, no ordering race, no post-hydration branch
-- Ships with an EEA/UK list that is actually complete, and a US posture that does not deny 40% of your traffic for no reason
+- Ships with an EEA/UK list that is actually complete, and a US posture that does not deny by default where no law asks it to
 
 ---
 
@@ -48,38 +48,72 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <ConsentScript gtmId="GTM-XXXXXX" policy={policy} />
       </head>
       <body>
-        {children}
         <Suspense fallback={null}>
-          <ConsentUI />
+          <ConsentUI>{children}</ConsentUI>
         </Suspense>
       </body>
     </html>
   );
 }
 
-async function ConsentUI() {
+async function ConsentUI({ children }: { children: React.ReactNode }) {
   const decision = await resolveConsent(policy);
   return (
     <ConsentProvider policy={policy} decision={decision}>
+      {children}
       <ConsentBanner config={{ privacyPolicyUrl: "/privacy", theme: "dark" }} />
     </ConsentProvider>
   );
 }
 ```
 
-`resolveConsent()` reads `cookies()` and `headers()`, which makes its component render dynamically. Keeping it behind its own `<Suspense>` is what lets the rest of the route still prerender.
+`resolveConsent()` reads `cookies()` and `headers()`, so the component calling it renders dynamically. The `<Suspense>` boundary is what keeps that from forcing the whole route.
 
-### 3. Request interception — optional
+**The provider only covers what it wraps.** `{children}` goes inside it above, because anything in your pages that calls `useConsent()` or renders `<ConsentGate>` needs it as an ancestor — outside it, `useConsent()` throws, and the error tells you to put the provider in your root layout, which you did.
 
-On **Vercel and Cloudflare you do not need this**: `resolveConsent()` reads their geo headers directly. Add it anywhere else, or to resolve the region your own way.
+If nothing in your pages reads consent, you can leave `{children}` outside and let the provider wrap the banner alone:
+
+```tsx
+      <body>
+        {children}
+        <Suspense fallback={null}>
+          <ConsentUI />
+        </Suspense>
+      </body>
+```
+
+### 3. Request interception — only if you are not on Vercel or Cloudflare
+
+On **Vercel and Cloudflare you do not need this at all**: `resolveConsent()` reads `x-vercel-ip-country` / `x-vercel-ip-country-region` and `cf-ipcountry` / `cf-region-code` straight off the request.
+
+Everywhere else — Netlify, Fly, Render, self-hosted Node, anything behind plain nginx — you need it, **and you have to pass `resolveRegion`**. Nothing else on the request says where the visitor is, and a bare `consentProxy()` reads the same two header pairs `resolveConsent()` already tried, so on those hosts it changes nothing.
 
 ```ts
 // proxy.ts  (Next.js 16 — use middleware.ts on 15, or if you need the edge runtime)
 import { consentProxy } from "@ourfires/nextjs-gtm/server";
 
-export const proxy = consentProxy();
+export const proxy = consentProxy({
+  // ISO 3166-2 — "IT", "US-CA" — or null when you cannot tell.
+  resolveRegion: (request) => request.headers.get("x-geo-country"),
+});
+
 export const config = { matcher: ["/((?!api|_next/static|_next/image|favicon.ico).*)"] };
 ```
+
+Without a region, every visitor is treated as being in a prompt region and starts with everything denied. That is the fail-safe working, not a bug — but it means the banner shows to the whole world, so it is worth knowing which case you are in. `decision.warnings` says which.
+
+**In local development there is no geo header either.** `next dev` on localhost has no `x-vercel-ip-country`, so you get exactly that: banner on first load, all grants false. Adding `proxy.ts` does not change it — with no `resolveRegion` it reads the same missing headers. To test a specific region, say so:
+
+```ts
+export const proxy = consentProxy({
+  resolveRegion: (request) =>
+    process.env.NODE_ENV === "development"
+      ? "IT"
+      : request.headers.get("x-geo-country"),
+});
+```
+
+Google's side is unaffected: `<ConsentScript>` carries no request data and gtm.js geolocates by IP, so on localhost the two authorities legitimately disagree.
 
 ### 4. Tick the consent checks in your GTM container — required
 
@@ -116,7 +150,7 @@ function Example() {
 
   return (
     <>
-      <ConsentGate category="marketing" whenUnset="hide">
+      <ConsentGate category="marketing" whenUnset="render">
         <MetaPixel />
       </ConsentGate>
       <button onClick={reopen}>Cookie settings</button>
@@ -135,7 +169,68 @@ function Example() {
 
 All three can produce `marketing: true`. They are not the same thing, and only the first is consent.
 
-`ConsentGate` has no default for `whenUnset` on purpose. Reading an undecided state as `false` is the exact failure this package was rewritten to fix.
+`ConsentGate` has no default for `whenUnset` on purpose, and the choice matters more than it looks. It keys on `status`, not on `grants`:
+
+- **`render`** goes straight to `grants`. The embed follows the same policy default as the container's own tags.
+- **`hide`** renders the fallback until the visitor has personally stored a choice.
+
+They differ for exactly one visitor: the one with no stored record whom policy already grants. By default that is everyone outside a prompt region — and they never see a banner, so `status` stays `unset` forever and `hide` hides the child on every visit, permanently, while the container's marketing tags fire for that same person. Inside a deny region the two behave identically.
+
+So: `render` unless the embed must never load without an explicit click, and if you pick `hide`, know that outside prompt regions the click never comes.
+
+`fallback` renders in place of hidden children; it defaults to `null`.
+
+### What `useConsent()` gives you
+
+Eleven fields, typed as `ConsentContextValue` (exported from the root entry).
+
+| field | type | means |
+|---|---|---|
+| `grants` | `{ analytics, marketing, preferences }` | what may happen right now |
+| `source` | `"user" \| "policy-default" \| "gpc"` | who decided — see the table above |
+| `status` | `"recorded" \| "unset"` | whether a stored decision exists under the current `policy.version` |
+| `promptRequired` | `boolean` | whether the banner should show |
+| `geo` | `{ code: string \| null, source: "header" \| "unknown" }` | the region we resolved, `null` when no signal arrived |
+| `warnings` | `string[]` | non-fatal problems — see [When it does not work](#when-it-does-not-work) |
+| `policy` | `ConsentPolicy` | the policy this decision was made under |
+| `acceptAll()` | | grant everything |
+| `rejectAll()` | | grant nothing |
+| `update(partial)` | | set some categories, merged into the current grants |
+| `reopen()` | | show the banner again |
+
+Two of these are easy to misread:
+
+**`unset` is not `denied`.** Outside a prompt region a visitor is `unset` and granted by policy — permanently, because no banner ever appears to record anything. A record stored under an older `policy.version` also reads `unset`.
+
+**`promptRequired` is not `!status`.** It is false outside `promptIn`, false once a record exists, and true when no geo signal arrived at all — an unknown location fails safe to asking.
+
+### Changing consent
+
+`acceptAll()`, `rejectAll()` and `update()` each write the cookie, push a real `['consent','update',{…}]` command to the data layer on the current page, and move the decision to `source: "user"`, `status: "recorded"`, `promptRequired: false`.
+
+`reopen()` does none of that. It only flips `promptRequired` back to true locally — the stored record is untouched until the visitor chooses again. That is what a "cookie settings" link in your footer should call.
+
+This is the whole write API, so it is also everything you need to replace the shipped banner:
+
+```tsx
+"use client";
+import { useConsent } from "@ourfires/nextjs-gtm";
+
+export function MyBanner() {
+  const { promptRequired, grants, acceptAll, rejectAll, update } = useConsent();
+  if (!promptRequired) return null;
+
+  return (
+    <div>
+      <button onClick={acceptAll}>Accept all</button>
+      <button onClick={rejectAll}>Reject all</button>
+      <button onClick={() => update({ analytics: true })}>Analytics only</button>
+    </div>
+  );
+}
+```
+
+Gate on `promptRequired`, not on `status` — otherwise `reopen()` cannot bring your banner back. There is no `necessary` category to set: it is not optional, so it is not state.
 
 ---
 
@@ -156,6 +251,29 @@ Container-scoped defaults set in the GTM UI also take precedence over the on-pag
 
 ---
 
+## When it does not work
+
+Every decision carries a `warnings` array. Nothing prints it for you:
+
+```ts
+const decision = await resolveConsent(policy);
+if (process.env.NODE_ENV !== "production") decision.warnings.forEach((w) => console.warn(w));
+```
+
+That is a Server Component, so those land in your terminal. `useConsent().warnings` is the same array on the client. `decision.geo.source === "unknown"` is the no-geo case.
+
+| symptom | cause |
+|---|---|
+| a tag fires whatever the consent | its consent checks are not ticked in the container — [step 4](#4-tick-the-consent-checks-in-your-gtm-container--required). An unticked tag has nothing blocking it, whatever this package emits |
+| a tag never fires | the checks *are* ticked and the category is denied. Read `source` and `grants`: a `denyIn` region, a GPC signal and a user reject-all all produce this, and all three are correct |
+| your defaults look ignored | container-scoped defaults in the GTM UI take precedence — see above |
+| the banner shows to everyone | no geo signal reached `resolveConsent()`. Normal on localhost; off Vercel and Cloudflare it means `resolveRegion` is missing. `warnings` says so |
+| a region is denied and never asks | it is in `denyIn` but not `promptIn`. Only possible if you passed `promptIn` yourself; `warnings` names the region |
+| everyone is re-prompted at once | `policy.version` was bumped, which invalidates every stored record |
+| `useConsent()` throws | it was called outside `<ConsentProvider>` — check `{children}` is inside it |
+
+---
+
 ## Regions
 
 The shipped defaults, all overridable:
@@ -164,19 +282,20 @@ The shipped defaults, all overridable:
 |---|---|---|
 | `denyIn` | everything denied, region-scoped | EEA + UK (31) + EU territories with their own ISO code (7) + Crown Dependencies and Gibraltar (4) + KR, TH, TR, CA-QC |
 | `denyAdsIn` | ads denied, analytics granted | CH, BR, SA |
-| `promptIn` | show the banner | `denyIn` ∪ `denyAdsIn` |
+| `promptIn` | show the banner | derived from `denyIn` ∪ `denyAdsIn` unless you pass it |
 | `honorGPC` | categories a GPC signal switches off | `["marketing"]` |
 | `otherwise` | everyone else | all granted |
 
 ```ts
-import { defineConsentPolicy } from "@ourfires/nextjs-gtm/core";
-import { DEFAULT_DENY_IN, US_HEALTH_OPT_IN } from "@ourfires/nextjs-gtm/core";
+import { defineConsentPolicy, DEFAULT_DENY_IN, US_HEALTH_OPT_IN } from "@ourfires/nextjs-gtm/core";
 
 export const policy = defineConsentPolicy({
   denyIn: [...DEFAULT_DENY_IN, ...US_HEALTH_OPT_IN], // health/wellness sites
   otherwise: { marketing: false },                    // cautious elsewhere
 });
 ```
+
+`promptIn` follows on its own here — widening `denyIn` widens it, so the states you just added get a banner rather than a permanent denial with no way out. Pass `promptIn` explicitly only when you want a region denied and asked in different places; it is then taken as written, and any deny region it fails to cover is reported in development and in `decision.warnings`.
 
 Some deliberate choices, because the opposite is common and wrong:
 
@@ -187,6 +306,57 @@ Some deliberate choices, because the opposite is common and wrong:
 - **`"EU"`, `"EEA"` and `"UK"` are not region codes.** gtm.js compares against exactly two strings, the country and the subdivision. Groups match nothing. Use `"GB"`.
 
 `src/core/regions.ts` carries the reasoning and flags what is contested. Read it before editing it — several entries are deliberate omissions, not oversights.
+
+### The rest of the policy
+
+| option | default | notes |
+|---|---|---|
+| `version` | `1` | A record is honoured only while `record.v === policy.version`. Bumping invalidates every stored choice and re-prompts — the only way to reach visitors who already decided after you change the region lists |
+| `cookie.name` | `"consent"` | what to look for in devtools |
+| `cookie.maxAgeDays` | `365` | written as `Max-Age` |
+| `cookie.sameSite` | `"lax"` | |
+| `cookie.secure` | `true` | |
+| `cookie.domain` | unset | set it to share consent across subdomains |
+| `cookie.partitioned` | unset | CHIPS; needs `secure` and `sameSite: "none"` to mean anything |
+| `google.dataLayerName` | `"dataLayer"` | renaming it also appends `&l=` to the container URL, as it must |
+| `google.adsDataRedaction` | `true` | redacts ad click identifiers while `ad_storage` is denied |
+| `google.urlPassthrough` | `true` | passes click and session ids through URL parameters while storage is denied. Check your redirects preserve `gclid`, `_gl` and friends |
+| `google.waitForUpdate` | unset | milliseconds to hold tags waiting for a consent update. Leave it off: the stored choice is replayed synchronously in the same script, so there is nothing late to wait for, and setting it delays tags on every visit that has no stored choice |
+| `legacyCookieName` | `"user_consent"` | the v1 cookie to migrate from. `null` to ignore it |
+
+The cookie is deliberately readable by JavaScript — the head script reads it in the browser to replay the choice before the container loads, which is what keeps that script free of request data and therefore static. See [Advanced mode, and what it costs](#advanced-mode-and-what-it-costs).
+
+---
+
+## Banner options
+
+`<ConsentBanner config={…} />` takes six fields, typed as `BannerConfig`.
+
+| option | default | |
+|---|---|---|
+| `privacyPolicyUrl` | unset | renders a link when set |
+| `showPreferencesDefault` | `false` | open straight into the per-category view |
+| `position` | `"bottom"` | or `"top"` |
+| `theme` | `"light"` | or `"dark"` |
+| `translations` | English | `Partial<Translations>`, merged over the defaults |
+| `colors` | see below | `{ light?: ThemeColors, dark?: ThemeColors }` |
+
+The banner renders with inline styles and ships no CSS, so **`colors` is the styling API** — there is no class hook to target. Eight slots per theme: `background`, `text`, `border`, `accent`, `secondaryButton`, `secondaryButtonText`, `toggleBoxBackground`, `toggleSwitchBackground`. Only the theme in use is read: `colors.dark` does nothing while `theme` is `"light"`.
+
+`translations` has 17 keys: `title`, `description`, `acceptAll`, `rejectAll`, `customize`, `privacyPolicy`, `preferencesTitle`, `savePreferences`, `back`, and `Label`/`Description` pairs for `necessary`, `analytics`, `marketing` and `preferences`.
+
+```tsx
+<ConsentBanner
+  config={{
+    theme: "dark",
+    privacyPolicyUrl: "/privacy",
+    translations: { acceptAll: "Accetta tutti", rejectAll: "Rifiuta tutti" },
+    colors: { dark: { accent: "#e11d48" } },
+  }}
+/>
+```
+
+`BannerConfig`, `Translations` and `ThemeColors` are exported from the root entry for typing overrides. If you need more than this, [build your own](#changing-consent) — the write API is three functions.
 
 ---
 

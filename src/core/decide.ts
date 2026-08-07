@@ -97,6 +97,23 @@ export function decide(
 
   const base = policyDefaultGrants(ctx.regionCode, policy);
 
+  // The visitor is somewhere we deny by default and never ask. They cannot
+  // change it, and nothing else in the system will say so. Reported per-visitor
+  // rather than per-policy, so it names the region actually reached rather than
+  // every region that might be.
+  if (
+    ctx.regionCode !== null &&
+    !inPromptRegion &&
+    (matchesRegion(ctx.regionCode, policy.denyIn) ||
+      matchesRegion(ctx.regionCode, policy.denyAdsIn))
+  ) {
+    warnings.push(
+      `Region ${ctx.regionCode} is denied by default but is not in promptIn: this ` +
+        `visitor gets no banner and no way to grant anything. Add it to promptIn, or ` +
+        `omit promptIn so it is derived from denyIn and denyAdsIn.`,
+    );
+  }
+
   if (ctx.gpc && policy.honorGPC.length > 0) {
     const grants: ConsentGrants = { ...base };
     for (const category of policy.honorGPC) grants[category] = false;
