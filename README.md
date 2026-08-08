@@ -115,15 +115,25 @@ export const proxy = consentProxy({
 
 Google's side is unaffected: `<ConsentScript>` carries no request data and gtm.js geolocates by IP, so on localhost the two authorities legitimately disagree.
 
-### 4. Tick the consent checks in your GTM container — required
+### 4. Set the consent checks in your GTM container — required
 
 Not optional, and not something this package can do for you. Until you do it,
-everything above is wired up correctly and **your tags still fire regardless of
-consent**.
+everything above is wired up correctly and **your non-Google tags still fire
+regardless of consent**.
 
-For every tag in the container that must respect a category, open it in the GTM
-UI and set **Advanced Settings → Consent Settings → "Require additional
-consent for tag to fire"**, listing the consent types it needs:
+The setting differs by tag, and getting it backwards breaks things in both
+directions.
+
+**Google tags — GA4, Google Ads, Floodlight: leave them alone.** They read the
+consent state this package emits through their own built-in checks and change
+their behaviour accordingly. Set **Advanced Settings → Consent Settings → "No
+additional consent required"**. Google is explicit that doing both does not
+work: *"If you have implemented consent mode and use additional consent checks
+at the same time, they won't work properly."*
+
+**Everything else — Meta, LinkedIn, TikTok, Custom HTML, any third-party pixel:
+gate them.** These have no built-in checks, so open each one and set **"Require
+additional consent for tag to fire"**, listing the consent types it needs:
 
 | category | consent types to require |
 |---|---|
@@ -131,11 +141,18 @@ consent for tag to fire"**, listing the consent types it needs:
 | analytics | `analytics_storage` |
 | preferences | `functionality_storage`, `personalization_storage` |
 
-The reason it is mandatory: a consent type gtm.js never had set **reads as
-granted**, not denied. `isConsentGranted` returns true when a type is
-`'granted'` *or not set at all*. A tag with no consent check has nothing to
-block it, whatever this package emits — and the React-side `ConsentGate` only
-covers what is outside the container.
+The reason it is mandatory for those: a consent type gtm.js never had set
+**reads as granted**, not denied — `isConsentGranted` returns true when a type
+is `'granted'` *or not set at all*. A third-party tag with no consent check has
+nothing to block it, whatever this package emits, and the React-side
+`ConsentGate` only covers what is outside the container.
+
+One consequence worth knowing before you ship: a gated tag is evaluated **when
+its trigger fires**, and not again. *"Even if consent is later granted, tags
+don't fire unless consent is granted when they were first triggered."* So on a
+visitor's first session, an All Pages tag gated on marketing is evaluated before
+they touch the banner, is blocked, and does not come back when they accept — that
+page view is gone. Google tags are unaffected: they fire either way and adapt.
 
 ---
 
@@ -245,7 +262,7 @@ Mis-locate an Italian visitor as American and the banner is skipped — but Goog
 
 ### The third authority, which lives in the GTM UI
 
-Neither of the above can enforce anything on its own. Enforcement is per-tag, in the container — see [step 4](#4-tick-the-consent-checks-in-your-gtm-container--required). Nothing here can set those checks, test them, or version them.
+Neither of the above can enforce anything on its own. Enforcement is per-tag, in the container — see [step 4](#4-set-the-consent-checks-in-your-gtm-container--required). Nothing here can set those checks, test them, or version them.
 
 Container-scoped defaults set in the GTM UI also take precedence over the on-page defaults this package emits, for `ad_storage`, `analytics_storage`, `ad_user_data` and `ad_personalization`. If your defaults look ignored, check there first.
 
@@ -264,8 +281,10 @@ That is a Server Component, so those land in your terminal. `useConsent().warnin
 
 | symptom | cause |
 |---|---|
-| a tag fires whatever the consent | its consent checks are not ticked in the container — [step 4](#4-tick-the-consent-checks-in-your-gtm-container--required). An unticked tag has nothing blocking it, whatever this package emits |
-| a tag never fires | the checks *are* ticked and the category is denied. Read `source` and `grants`: a `denyIn` region, a GPC signal and a user reject-all all produce this, and all three are correct |
+| a third-party tag fires whatever the consent | its consent checks are not set in the container — [step 4](#4-set-the-consent-checks-in-your-gtm-container--required). A tag with no check has nothing blocking it, whatever this package emits |
+| a third-party tag never fires | the checks *are* set and the category is denied. Read `source` and `grants`: a `denyIn` region, a GPC signal and a user reject-all all produce this, and all three are correct |
+| a third-party tag missed a visitor's first session | it was evaluated when its trigger fired, before the banner was touched, and a later grant does not re-fire it. Expected — see [step 4](#4-set-the-consent-checks-in-your-gtm-container--required) |
+| a Google tag behaves erratically | it has additional consent checks set as well as its built-in ones. Google's guidance is that the two together "won't work properly" — set it to "No additional consent required" |
 | your defaults look ignored | container-scoped defaults in the GTM UI take precedence — see above |
 | the banner shows to everyone | no geo signal reached `resolveConsent()`. Normal on localhost; off Vercel and Cloudflare it means `resolveRegion` is missing. `warnings` says so |
 | a region is denied and never asks | it is in `denyIn` but not `promptIn`. Only possible if you passed `promptIn` yourself; `warnings` names the region |

@@ -19,10 +19,12 @@ export interface ConsentGateProps {
  * Render children only if this category is granted.
  *
  * For things the GTM container does not control: a third-party embed, a chat
- * widget, a pixel component. Tags inside the container are gated by Consent
- * Mode instead — and only if their "Require additional consent" boxes are
- * ticked in the GTM UI, because a consent type gtm.js never had set reads as
- * granted, not denied.
+ * widget, a pixel component.
+ *
+ * Tags inside the container are gated there instead. Google tags read the
+ * consent state through their own built-in checks; third-party tags need
+ * "Require additional consent for tag to fire" set in the GTM UI, because a
+ * consent type gtm.js never had set reads as granted, not denied.
  */
 export function ConsentGate({
   category,
