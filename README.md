@@ -5,8 +5,9 @@ Google Tag Manager for Next.js with **real** Google Consent Mode v2.
 Region-scoped consent defaults resolved by Google from the visitor's IP, a consent decision resolved on your server before paint, and grants that are *derived* — never a stored consent nobody gave.
 
 - Next.js 16 / React 19, App Router
-- No runtime dependencies. ~6 KB gzipped for the client entry, under 0.4 KB for core
+- No runtime dependencies. ~7.5 KB gzipped for the client entry, under 0.4 KB for core
 - One inline script, no ordering race, no post-hydration branch
+- A consent store outside React, for SDKs initialised at module scope
 - Ships with an EEA/UK list that is actually complete, and a US posture that does not deny by default where no law asks it to
 
 ---
@@ -82,6 +83,8 @@ If nothing in your pages reads consent, you can leave `{children}` outside and l
       </body>
 ```
 
+**If anything reads consent outside React**, this shape is not enough — see [Consent outside React](#consent-outside-react) for the one it needs.
+
 ### 3. Request interception — only if you are not on Vercel or Cloudflare
 
 On **Vercel and Cloudflare you do not need this at all**: `resolveConsent()` reads `x-vercel-ip-country` / `x-vercel-ip-country-region` and `cf-ipcountry` / `cf-region-code` straight off the request.
@@ -153,6 +156,24 @@ don't fire unless consent is granted when they were first triggered."* So on a
 visitor's first session, an All Pages tag gated on marketing is evaluated before
 they touch the banner, is blocked, and does not come back when they accept — that
 page view is gone. Google tags are unaffected: they fire either way and adapt.
+
+For the third-party tags where that matters, add a **Custom Event** trigger on
+`consent_updated` alongside the existing one. This package pushes that event when
+the visitor records a choice, carrying `grants` and `method`:
+
+```
+{ event: "consent_updated", grants: { analytics, marketing, preferences }, method: "accept-all" }
+```
+
+It fires only on an actual save, never on the replay of a stored record, so a
+returning visitor cannot double-fire anything: their All Pages trigger already
+finds the consent in place and no `consent_updated` is pushed. The tag's own
+consent checks still apply, so a save that *rejects* cannot let it through.
+Rename it or turn it off with `google.consentUpdatedEvent`.
+
+Do not add this to a Google tag. Google's guidance for tags with built-in
+consent checks is to fire them on business criteria only, not on a CMP's
+consent event.
 
 ---
 
@@ -251,6 +272,69 @@ Gate on `promptRequired`, not on `status` — otherwise `reopen()` cannot bring 
 
 ---
 
+## Consent outside React
+
+The things that most need to obey consent are often not React components and not container tags: an analytics, error-tracking or chat SDK initialised at module scope. It runs before anything mounts, so it cannot read a context — and it cannot work the decision out for itself either, because the cookie does not contain the region. The region arrives on request headers and is resolved on the server.
+
+`getConsentStore()` is that decision, outside React:
+
+```ts
+// lib/analytics.ts — module scope, no React
+import { getConsentStore } from "@ourfires/nextjs-gtm";
+import { policy } from "@/lib/consent";
+import posthog from "posthog-js";
+
+const consent = getConsentStore(policy);
+
+function apply(analytics: boolean) {
+  if (analytics && !posthog.__loaded) posthog.init(KEY, { api_host: HOST });
+  else if (!analytics) posthog.opt_out_capturing();
+}
+
+apply(consent.get().grants.analytics);          // now
+consent.subscribe((d) => apply(d.grants.analytics)); // and on every change
+```
+
+`get()` never throws — on the server it returns the fail-safe. `subscribe()` returns an unsubscribe function. `acceptAll()`, `rejectAll()`, `update()` and `reopen()` are the same operations the hook exposes, and go through the same store, so a save from the banner reaches these subscribers. There is no second copy of the state: `ConsentProvider` is a view over this.
+
+### Render `<ConsentSeed>`, or `get()` lies to you
+
+The store cannot know the region on its own. Give it the server's answer, in `<head>`, before any of your own JavaScript runs:
+
+```tsx
+// app/layout.tsx
+import { ConsentScript, ConsentSeed, resolveConsent } from "@ourfires/nextjs-gtm/server";
+import { ConsentProvider, ConsentBanner } from "@ourfires/nextjs-gtm";
+import { policy } from "@/lib/consent";
+
+export default async function RootLayout({ children }: { children: React.ReactNode }) {
+  const decision = await resolveConsent(policy);
+
+  return (
+    <html lang="en">
+      <head>
+        <ConsentScript gtmId="GTM-XXXXXX" policy={policy} />
+        <ConsentSeed policy={policy} decision={decision} />
+      </head>
+      <body>
+        <ConsentProvider policy={policy} decision={decision}>
+          {children}
+          <ConsentBanner config={{ privacyPolicyUrl: "/privacy" }} />
+        </ConsentProvider>
+      </body>
+    </html>
+  );
+}
+```
+
+`<ConsentSeed>` carries request data, which is exactly why it is a separate tag from `<ConsentScript>` — that one stays byte-identical for every visitor and cacheable, and this one does not have to be. Awaiting `resolveConsent()` in the layout does mean the route renders dynamically. That is the cost of the store, and it is the trade: without the seed, the first `get()` returns the fail-safe — nothing granted — and for an SDK that reads once at module scope, "corrected later" means never. `warnings` says so, and the correction only ever runs denied → granted, never the reverse.
+
+If you do not need the store, keep the `<Suspense>` shape in [step 2](#2-render-it) instead and let the shell prerender.
+
+**Cross-tab is not supported.** Cookies do not raise `storage` events, so a choice made in one tab does not reach a store in another until that tab reloads.
+
+---
+
 ## What actually gates your tags
 
 Two independent authorities, ANDed, so a wrong answer from either one fails safe:
@@ -290,6 +374,7 @@ That is a Server Component, so those land in your terminal. `useConsent().warnin
 | a region is denied and never asks | it is in `denyIn` but not `promptIn`. Only possible if you passed `promptIn` yourself; `warnings` names the region |
 | everyone is re-prompted at once | `policy.version` was bumped, which invalidates every stored record |
 | `useConsent()` throws | it was called outside `<ConsentProvider>` — check `{children}` is inside it |
+| a module-scope SDK never starts | `getConsentStore().get()` returned the fail-safe because `<ConsentSeed>` is not rendered. `warnings` says so |
 
 ---
 
@@ -341,6 +426,7 @@ Some deliberate choices, because the opposite is common and wrong:
 | `google.adsDataRedaction` | `true` | redacts ad click identifiers while `ad_storage` is denied |
 | `google.urlPassthrough` | `true` | passes click and session ids through URL parameters while storage is denied. Check your redirects preserve `gclid`, `_gl` and friends |
 | `google.waitForUpdate` | unset | milliseconds to hold tags waiting for a consent update. Leave it off: the stored choice is replayed synchronously in the same script, so there is nothing late to wait for, and setting it delays tags on every visit that has no stored choice |
+| `google.consentUpdatedEvent` | `"consent_updated"` | data layer event pushed when the visitor records a choice, so a third-party tag whose trigger already passed gets a second chance — see [step 4](#4-set-the-consent-checks-in-your-gtm-container--required). A string renames it, `false` pushes nothing |
 | `legacyCookieName` | `"user_consent"` | the v1 cookie to migrate from. `null` to ignore it |
 
 The cookie is deliberately readable by JavaScript — the head script reads it in the browser to replay the choice before the container loads, which is what keeps that script free of request data and therefore static. See [Advanced mode, and what it costs](#advanced-mode-and-what-it-costs).
@@ -425,8 +511,8 @@ The first bug hid the second. Fixing only the middleware would have exposed it.
 
 | import | contains | environment |
 |---|---|---|
-| `@ourfires/nextjs-gtm` | `ConsentProvider`, `useConsent`, `ConsentGate`, `ConsentBanner` | client (`"use client"`) |
-| `@ourfires/nextjs-gtm/server` | `ConsentScript`, `resolveConsent`, `consentProxy` | server |
+| `@ourfires/nextjs-gtm` | `ConsentProvider`, `useConsent`, `ConsentGate`, `ConsentBanner`, `getConsentStore` | client (`"use client"`) |
+| `@ourfires/nextjs-gtm/server` | `ConsentScript`, `ConsentSeed`, `resolveConsent`, `consentProxy` | server |
 | `@ourfires/nextjs-gtm/core` | `defineConsentPolicy`, `decide`, region lists, types | anywhere |
 
 ## License

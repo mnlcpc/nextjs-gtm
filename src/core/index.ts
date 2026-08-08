@@ -17,6 +17,7 @@ export {
 } from "./record";
 export { toGoogleConsent, ALL_GRANTS, NO_GRANTS } from "./google";
 export { buildConsentScript, type ConsentScriptOptions } from "./script";
+export { buildSeedScript, readSeed, SEED_GLOBAL, type SeedRegistry } from "./seed";
 export { composeRegionCode, matchesRegion, normalizeRegionCode } from "./region";
 export {
   EEA_UK,

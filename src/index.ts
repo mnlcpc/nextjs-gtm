@@ -17,6 +17,7 @@
  */
 
 export { ConsentProvider, type ConsentProviderProps } from "./client/provider";
+export { getConsentStore, type ConsentStoreClient } from "./client/store";
 export { useConsent } from "./client/use-consent";
 export { ConsentGate, type ConsentGateProps } from "./client/gate";
 export { type ConsentContextValue } from "./client/context";

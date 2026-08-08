@@ -88,6 +88,18 @@ export interface GoogleOptions {
    * the state is already final, so this is pure added latency. Off by default.
    */
   waitForUpdate?: number;
+  /**
+   * Data layer event pushed when the visitor records a choice, so container tags
+   * can fire at that moment. `false` to push nothing.
+   *
+   * It exists because a tag gated on "Require additional consent" is evaluated
+   * when its trigger fires and never again: on a first session an All Pages tag
+   * is blocked before the banner is touched, and granting afterwards does not
+   * bring it back. This event is the trigger for that second chance. It fires
+   * only on an actual save — never on the replay of a stored record — so a
+   * returning visitor cannot double-fire anything.
+   */
+  consentUpdatedEvent: string | false;
 }
 
 /**

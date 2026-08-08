@@ -60,6 +60,10 @@ export function defineConsentPolicy(input: ConsentPolicyInput = {}): ConsentPoli
       // would mark every consent type "quiet" and hold consent-aware tags for
       // the full duration on every visit that has no stored choice.
       waitForUpdate: input.google?.waitForUpdate,
+      consentUpdatedEvent:
+        input.google?.consentUpdatedEvent === undefined
+          ? "consent_updated"
+          : input.google.consentUpdatedEvent,
     },
     legacyCookieName:
       input.legacyCookieName === undefined ? "user_consent" : input.legacyCookieName,

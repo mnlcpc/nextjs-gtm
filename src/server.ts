@@ -6,6 +6,7 @@
  */
 
 export { ConsentScript, type ConsentScriptProps } from "./server/consent-script";
+export { ConsentSeed, type ConsentSeedProps } from "./server/consent-seed";
 export { resolveConsent } from "./server/resolve";
 export { consentProxy, type ConsentProxyOptions } from "./server/proxy";
 export {

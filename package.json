@@ -1,6 +1,6 @@
 {
   "name": "@ourfires/nextjs-gtm",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "description": "Google Tag Manager for Next.js with real Google Consent Mode v2: region-scoped defaults, server-resolved consent, no fake grants",
   "main": "./dist/index.js",
   "module": "./dist/index.mjs",

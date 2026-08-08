@@ -69,3 +69,19 @@ export function readCurrentRecord(policy: ConsentPolicy): string | undefined {
 }
 
 export type { ConsentRecord };
+
+/**
+ * Push a plain object event onto the data layer.
+ *
+ * Deliberately NOT the `arguments` form: this is a data layer event for
+ * container triggers, not a gtag command, and gtm.js reads the two differently.
+ */
+export function pushDataLayerEvent(
+  layerName: string,
+  payload: Record<string, unknown>,
+): void {
+  if (typeof window === "undefined") return;
+  const w = window as unknown as Record<string, unknown[]>;
+  w[layerName] = w[layerName] || [];
+  w[layerName].push(payload);
+}

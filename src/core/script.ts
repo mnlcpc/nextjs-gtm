@@ -1,3 +1,4 @@
+import { jsonForScript } from "./json";
 import type { ConsentGrants, ConsentPolicy, GoogleConsentParams } from "./types";
 
 /**
@@ -20,20 +21,6 @@ const IDENTIFIER = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
 const GTM_ID = /^GTM-[A-Z0-9]+$/i;
 const COOKIE_NAME = /^[A-Za-z0-9!#$%&'*+\-.^_`|~]+$/;
 const GTM_PARAM = /^[A-Za-z0-9_-]+$/;
-
-/**
- * JSON safe to sit inside a <script> element. `</script>` inside a string
- * literal would close the element, and U+2028/U+2029 are line terminators in
- * JavaScript but legal inside JSON strings.
- */
-function jsonForScript(value: unknown): string {
-  return JSON.stringify(value)
-    .replace(/</g, "\\u003c")
-    .replace(/>/g, "\\u003e")
-    .replace(/&/g, "\\u0026")
-    .replace(/\u2028/g, "\\u2028")
-    .replace(/\u2029/g, "\\u2029");
-}
 
 function assert(condition: boolean, message: string): void {
   if (!condition) throw new Error(`[@ourfires/nextjs-gtm] ${message}`);
